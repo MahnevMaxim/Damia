@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
 using DamiaClient.Entities.StatCodes;
@@ -20,11 +21,29 @@ namespace DamiaClient.Client
 
         /// <summary>
         /// Создаёт новый экземпляр <see cref="StatCodesClient"/> с внутренним <see cref="HttpClient"/>.
+        /// Автоматически использует системный прокси с учётными данными текущего пользователя Windows,
+        /// что позволяет работать в корпоративных сетях с прокси-аутентификацией (HTTP 407).
         /// </summary>
         /// <param name="apiKey">Ключ доступа к API Damia.</param>
         public StatCodesClient(string apiKey)
-            : this(apiKey, new HttpClient(), ownsHttpClient: true)
+            : this(apiKey, CreateDefaultHttpClient(), ownsHttpClient: true)
         {
+        }
+
+        /// <summary>
+        /// Создаёт <see cref="HttpClient"/> с системным прокси и учётными данными текущего пользователя.
+        /// </summary>
+        private static HttpClient CreateDefaultHttpClient()
+        {
+            var handler = new HttpClientHandler
+            {
+                // Использовать системный прокси (IE/WinInet настройки)
+                Proxy = WebRequest.GetSystemWebProxy(),
+                // Передавать учётные данные текущего пользователя Windows прокси-серверу
+                DefaultProxyCredentials = CredentialCache.DefaultCredentials,
+                UseProxy = true,
+            };
+            return new HttpClient(handler);
         }
 
         /// <summary>
