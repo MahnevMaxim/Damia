@@ -1,5 +1,4 @@
 using System;
-using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
 using DamiaClient.Entities.StatCodes;
@@ -31,17 +30,19 @@ namespace DamiaClient.Client
         }
 
         /// <summary>
-        /// Создаёт <see cref="HttpClient"/> с системным прокси и учётными данными текущего пользователя.
+        /// Создаёт <see cref="HttpClient"/>, который использует системный прокси (включая PAC-файл)
+        /// через WinInet без явных учётных данных.
         /// </summary>
         private static HttpClient CreateDefaultHttpClient()
         {
             var handler = new HttpClientHandler
             {
-                // Использовать системный прокси (IE/WinInet настройки)
-                Proxy = WebRequest.GetSystemWebProxy(),
-                // Передавать учётные данные текущего пользователя Windows прокси-серверу
-                DefaultProxyCredentials = CredentialCache.DefaultCredentials,
+                // Не задаём Proxy явно — HttpClientHandler сам читает системный прокси
+                // через WinInet/WPAD, в том числе PAC-файл (default.pac).
                 UseProxy = true,
+                // Передавать токен текущего пользователя Windows (NTLM/Kerberos),
+                // если прокси всё же требует аутентификацию.
+                UseDefaultCredentials = true,
             };
             return new HttpClient(handler);
         }
