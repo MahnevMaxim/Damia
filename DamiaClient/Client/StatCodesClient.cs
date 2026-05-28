@@ -1,73 +1,56 @@
 using System;
-using System.Net.Http;
 using System.Threading.Tasks;
 using DamiaClient.Entities.StatCodes;
 using Newtonsoft.Json;
+using PuppeteerSharp;
 
 namespace DamiaClient.Client
 {
     /// <summary>
     /// Клиент для сервиса кодов статистики Росстата (statcodes).
     /// Документация: https://api.damia.ru/rs/statcodes
+    /// Использует PuppeteerSharp (headless Chromium) для выполнения HTTP-запросов,
+    /// что позволяет обходить корпоративные прокси и антибот-фильтры.
     /// </summary>
     public class StatCodesClient : IDisposable
     {
         private const string BaseUrl = "https://api.damia.ru/rs/statcodes";
 
-        private readonly HttpClient _httpClient;
         private readonly string _apiKey;
-        private readonly bool _ownsHttpClient;
+        private IBrowser _browser;
 
         /// <summary>
-        /// Создаёт новый экземпляр <see cref="StatCodesClient"/> с внутренним <see cref="HttpClient"/>.
-        /// Автоматически использует системный прокси с учётными данными текущего пользователя Windows,
-        /// что позволяет работать в корпоративных сетях с прокси-аутентификацией (HTTP 407).
+        /// Создаёт новый экземпляр <see cref="StatCodesClient"/>.
+        /// Перед первым вызовом <see cref="GetAsync"/> необходимо вызвать <see cref="InitializeAsync"/>.
         /// </summary>
         /// <param name="apiKey">Ключ доступа к API Damia.</param>
         public StatCodesClient(string apiKey)
-            : this(apiKey, CreateDefaultHttpClient(), ownsHttpClient: true)
-        {
-        }
-
-        /// <summary>
-        /// Создаёт <see cref="HttpClient"/>, который использует системный прокси (включая PAC-файл)
-        /// через WinInet без явных учётных данных.
-        /// </summary>
-        private static HttpClient CreateDefaultHttpClient()
-        {
-            var handler = new HttpClientHandler
-            {
-                // Не задаём Proxy явно — HttpClientHandler сам читает системный прокси
-                // через WinInet/WPAD, в том числе PAC-файл (default.pac).
-                UseProxy = true,
-                // Передавать токен текущего пользователя Windows (NTLM/Kerberos),
-                // если прокси всё же требует аутентификацию.
-                UseDefaultCredentials = true,
-            };
-            return new HttpClient(handler);
-        }
-
-        /// <summary>
-        /// Создаёт новый экземпляр <see cref="StatCodesClient"/> с внешним <see cref="HttpClient"/>.
-        /// Жизненным циклом переданного <paramref name="httpClient"/> управляет вызывающий код.
-        /// </summary>
-        /// <param name="apiKey">Ключ доступа к API Damia.</param>
-        /// <param name="httpClient">Внешний экземпляр <see cref="HttpClient"/>.</param>
-        public StatCodesClient(string apiKey, HttpClient httpClient)
-            : this(apiKey, httpClient, ownsHttpClient: false)
-        {
-        }
-
-        private StatCodesClient(string apiKey, HttpClient httpClient, bool ownsHttpClient)
         {
             if (string.IsNullOrWhiteSpace(apiKey))
                 throw new ArgumentException("API key must not be null or empty.", nameof(apiKey));
-            if (httpClient == null)
-                throw new ArgumentNullException(nameof(httpClient));
 
             _apiKey = apiKey;
-            _httpClient = httpClient;
-            _ownsHttpClient = ownsHttpClient;
+        }
+
+        /// <summary>
+        /// Загружает Chromium (если ещё не загружен) и запускает браузер в безголовом режиме.
+        /// Вызывать один раз перед использованием клиента.
+        /// </summary>
+        public async Task InitializeAsync()
+        {
+            _browser = await Puppeteer.LaunchAsync(new LaunchOptions
+            {
+                ExecutablePath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+                Headless = true,
+                HeadlessMode = HeadlessMode.True,
+                Args = new[]
+                {
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--remote-debugging-port=0"
+                }
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -80,22 +63,34 @@ namespace DamiaClient.Client
         /// По умолчанию <c>false</c>.
         /// </param>
         /// <returns>
-        /// Словарь, где ключ — переданный ИНН/ОГРН, значение — список записей
-        /// (<see cref="StatCodesEntry"/>).
+        /// Объект <see cref="StatCodesResponse"/> с результатами запроса.
         /// </returns>
         /// <exception cref="ArgumentException">Если <paramref name="req"/> пустой.</exception>
-        /// <exception cref="HttpRequestException">При сетевой ошибке.</exception>
+        /// <exception cref="InvalidOperationException">Если браузер не инициализирован.</exception>
         /// <exception cref="JsonException">При ошибке десериализации ответа.</exception>
         public async Task<StatCodesResponse> GetAsync(string req, bool includeForms = false)
         {
             if (string.IsNullOrWhiteSpace(req))
                 throw new ArgumentException("INN or OGRN must not be null or empty.", nameof(req));
 
+            if (_browser == null)
+                throw new InvalidOperationException(
+                    "Browser is not initialized. Call InitializeAsync() before using GetAsync().");
+
             var url = BuildUrl(req, includeForms);
 
-            var responseText = await _httpClient.GetStringAsync(url).ConfigureAwait(false);
+            using (var page = await _browser.NewPageAsync().ConfigureAwait(false))
+            {
+                var json = await page.EvaluateFunctionAsync<string>(
+                    @"async (url) => {
+                        const r = await fetch(url);
+                        if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + r.statusText);
+                        return await r.text();
+                    }",
+                    url).ConfigureAwait(false);
 
-            return JsonConvert.DeserializeObject<StatCodesResponse>(responseText);
+                return JsonConvert.DeserializeObject<StatCodesResponse>(json);
+            }
         }
 
         private string BuildUrl(string req, bool includeForms)
@@ -111,8 +106,9 @@ namespace DamiaClient.Client
         /// <inheritdoc/>
         public void Dispose()
         {
-            if (_ownsHttpClient)
-                _httpClient?.Dispose();
+            _browser?.CloseAsync().GetAwaiter().GetResult();
+            _browser?.Dispose();
+            _browser = null;
         }
     }
 }

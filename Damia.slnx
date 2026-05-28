@@ -1,5 +1,5 @@
 <Solution>
   <Project Path="DamiaClient/DamiaClient.csproj" />
-  <Project Path="DamiaConverter/DamiaConverter.csproj" />
-  <Project Path="DamiaTest/DamiaTest.csproj" />
+  <Project Path="DamiaConverter/DamiaConverter.csproj" Id="3a602c13-539e-4e70-9346-c2658929c478" />
+  <Project Path="DamiaTest/DamiaTest.csproj" Id="4b4a7839-1b17-4387-8218-3808561f258e" />
 </Solution>
